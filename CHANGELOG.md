@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
+
+One new question the tool can answer, and one scoring bug that answered a question wrong.
+No published verdict changes: every cost preset charges something, so nothing in the
+corpus ever reached the path that was broken. The version number moves anyway, because a
+scoring path did.
 
 ### The cost a verdict survives
 
