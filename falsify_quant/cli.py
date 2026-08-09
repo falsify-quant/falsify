@@ -453,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="synthetic histories for the noise test (default: 100)")
     p.add_argument("--null", default="iid", choices=("iid", "block"),
                    help="noise null: iid shuffle, or block resample (stricter)")
+    p.add_argument("--cost-cliff", action="store_true",
+                   help="also find the highest cost per turnover the verdict survives")
     p.add_argument("-o", "--out", type=Path, default=Path("falsify-report.html"))
     p.add_argument("--no-open", action="store_true", help="do not open the report")
     args = p.parse_args(argv)
@@ -548,6 +550,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n{BOLD}What to fix, in order{RESET}")
         for i, a in enumerate(verdict.advice, 1):
             print(f"  {CYAN}{i}.{RESET} {a}")
+
+    if args.cost_cliff:
+        from .cost import cost_cliff
+
+        print(f"\n{BOLD}How much execution can this afford{RESET}")
+        print(f"{DIM}re-prosecuting the whole grid at each cost, same seed "
+              f"throughout{RESET}", file=sys.stderr)
+        cliff = cost_cliff(
+            mod.strategy, bars, spec, mod.GRID,
+            valid=getattr(mod, "valid", None),
+            n_permutations=args.permutations,
+            progress=lambda s: print(f"{DIM}{s}{RESET}", file=sys.stderr),
+        )
+        print(f"{DIM}{cliff.table()}{RESET}")
+        hr = cliff.headroom
+        c = GREEN if (hr or 0) >= 2 else (YELLOW if (hr or 0) >= 1 else RED)
+        summary = cliff.summary()
+        print(f"\n  {c}{BOLD}{summary}{RESET}")
+        # `summary()` already falls back to the note when there is no breakeven, so
+        # printing both repeats the sentence verbatim.
+        if cliff.note and cliff.note not in summary:
+            print(f"  {DIM}{cliff.note}{RESET}")
 
     out = write_report(verdict, args.out)
     print(f"\n{DIM}report: {out.resolve()}{RESET}")

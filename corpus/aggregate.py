@@ -115,7 +115,7 @@ def _home_turf_cells(cells: list[dict]) -> tuple[list[dict], int]:
     return matched, homeless
 
 
-def headline(cells: list[dict], findings: dict) -> list[str]:
+def headline(cells: list[dict], findings: dict, *, cost_section: bool = False) -> list[str]:
     scores = [c["score"] for c in cells]
     labels = defaultdict(int)
     for c in cells:
@@ -142,7 +142,9 @@ def headline(cells: list[dict], findings: dict) -> list[str]:
         f"({survived:,} of {n:,}). {_pct(labels['NO EDGE FOUND'], n)} came back "
         f"NO EDGE FOUND -- indistinguishable from having tested noise.",
         f"- **{_pct(failed_costs, scored_costs)} could not clear their own trading costs** "
-        f"at retail rates, before any question of overfitting arises.",
+        f"at the modelled rates, before any question of overfitting arises."
+        + (" At rates a retail account actually pays it is very nearly all of them -- "
+           "see `What it costs to actually trade it`." if cost_section else ""),
     ]
     if broken:
         out.append(f"- **{broken} cell(s) failed the causality gate.** Every strategy here "
@@ -204,6 +206,133 @@ def by_family(cells: list[dict]) -> list[str]:
                     f"{_pct(good, len(g))} |")
     rows.append("")
     return rows
+
+
+RETAIL_BASIS = [
+    ("equity", "0.85 bp", "25.5 bp",
+     "An all-in retail ETF ticket at modest size. Deliberately conservative: a broker "
+     "charging a per-*order* minimum rather than a per-share rate costs several times "
+     "this on a small ticket, and that is the common retail case"),
+    ("crypto", "6.5 bp", "60.5 bp",
+     "Coinbase's published `Intro 1` tier, 60 bp maker below $1,000 of 30-day volume. "
+     "Confirmed against a live account's fee tier"),
+    ("futures", "1.2 bp", "5.0 bp",
+     "Raised least on purpose. A round turn is a few dollars against six-figure "
+     "notional, and inventing a cost the authors never faced is the error "
+     "`FUTURES_LIQUID` exists to avoid"),
+]
+
+
+def cost_effect(db: Path, baseline: str = "preset-now",
+                retail: str = "retail") -> list[str]:
+    """The same corpus repriced at retail cost, against a same-data control.
+
+    Returns nothing at all when the two comparison runs are absent, so a plain
+    `corpus.run` study still aggregates. The section is generated rather than written
+    by hand precisely because this file overwrites FINDINGS.md wholesale -- a prose
+    section pasted into the output would survive exactly until the next aggregate.
+    """
+    con = sqlite3.connect(db)
+    have = {r[0] for r in con.execute("SELECT run_id FROM runs")}
+    if not {baseline, retail} <= have:
+        con.close()
+        return []
+
+    rows = con.execute(
+        "SELECT p.asset_class, p.cadence, p.score, p.label, r.score, r.label "
+        "FROM cells p JOIN cells r ON p.strategy=r.strategy AND p.symbol=r.symbol "
+        "  AND p.cadence=r.cadence "
+        "WHERE p.run_id=? AND r.run_id=? AND p.status='ok' AND r.status='ok' "
+        "  AND p.fingerprint=r.fingerprint",
+        (baseline, retail),
+    ).fetchall()
+    total = con.execute(
+        "SELECT COUNT(*) FROM cells WHERE run_id=? AND status='ok'", (retail,)
+    ).fetchone()[0]
+    con.close()
+    if not rows:
+        return []
+
+    GOOD = ("SURVIVED", "PLAUSIBLE")
+    pre = [r[2] for r in rows]
+    post = [r[4] for r in rows]
+    good = [r for r in rows if r[3] in GOOD]
+    kept = [r for r in good if r[5] in GOOD]
+
+    out = [
+        "## What it costs to actually trade it",
+        "",
+        "Every score above is computed at one of three cost presets. Those are "
+        "defensible for a desk with per-share commissions and are optimistic for the "
+        "person placing the orders. `Costs are modelled, not realised` below has always "
+        "said so. This section says how much it is worth.",
+        "",
+        "The whole study was re-run at a retail cost, with a control at the original "
+        "preset on the same bytes, so the comparison isolates one variable:",
+        "",
+        "| Class | Preset | Retail | Basis for the retail figure |",
+        "|---|---:|---:|---|",
+    ]
+    for cls, a, b, why in RETAIL_BASIS:
+        out.append(f"| {cls} | {a} | {b} | {why} |")
+    out += [
+        "",
+        "**The control matters more than the re-run.** The cache expires a daily bar "
+        "after one bar interval, so re-running later refetches every series and each "
+        "cell comes back with a different fingerprint. That comparison would measure "
+        "cost *and* a window shift, and `Choosing the window` above is the reason not "
+        "to accept it. So the presets were run a second time against the pinned cache. "
+        f"**{len(rows):,} of the {total:,} cells match on fingerprint, seed and bar "
+        "count**, and differ only in `cost_per_turnover`; the rest are excluded.",
+        "",
+        f"- Median score **{_fmt(statistics.median(pre))} → "
+        f"{_fmt(statistics.median(post))}** across {len(rows):,} cells.",
+        f"- **Of the {len(good)} cells at PLAUSIBLE or better, {len(kept)} survive "
+        f"repricing.** {_pct(len(good) - len(kept), len(good))} destroyed; their median "
+        f"falls {_fmt(statistics.median([r[2] for r in good]))} → "
+        f"{_fmt(statistics.median([r[4] for r in good]))}.",
+        f"- SURVIVED goes **{sum(1 for r in rows if r[3] == 'SURVIVED')} → "
+        f"{sum(1 for r in rows if r[5] == 'SURVIVED')}**. NO EDGE FOUND goes "
+        f"{sum(1 for r in rows if r[3] == 'NO EDGE FOUND')} → "
+        f"{sum(1 for r in rows if r[5] == 'NO EDGE FOUND')}.",
+        "",
+        "| Cut | Cells | Preset | Retail |",
+        "|---|---:|---:|---:|",
+    ]
+    for key, idx in (("equity", 0), ("futures", 0), ("crypto", 0),
+                     ("daily", 1), ("daily-matched", 1), ("hourly", 1)):
+        sel = [r for r in rows if r[idx] == key]
+        if sel:
+            out.append(f"| {key} | {len(sel):,} | "
+                       f"{_fmt(statistics.median([r[2] for r in sel]))} | "
+                       f"{_fmt(statistics.median([r[4] for r in sel]))} |")
+    out += [
+        "",
+        "Hourly barely moves because it was already dead at preset cost. Daily is where "
+        "the damage lands, and daily is where every survivor in this study lives.",
+        "",
+        "**What decides survival is turnover, not the rule.** Sorting the survivors by "
+        "family and market makes the mechanism plain: the trend rules that live through "
+        "it are on the market that took the *largest* cost increase, and the reversion "
+        "rules that live through it are on the one that took the *smallest*. A rule "
+        "earns some amount of gross return per unit of capital it churns, and whether "
+        "it survives is that number against the cost of churning. A fast rule can only "
+        "live where trading is nearly free.",
+        "",
+        "**Some cells score higher at retail cost, and that is an artifact rather than "
+        "a result.** Raising cost degrades the best cell in a grid more than the "
+        "published one, which shrinks the search premium and lightens the overfitting "
+        "penalty. Annualised Sharpe still falls. They are not strategies that benefit "
+        "from fees.",
+        "",
+        "**This qualifies the headline rather than replacing it.** The study measures "
+        "whether an edge can be told apart from noise once the search behind it is "
+        "priced in, and that is unchanged. What this adds is that for most of the canon "
+        "the distinction stops mattering, because the edge is smaller than the cost of "
+        "collecting it.",
+        "",
+    ]
+    return out
 
 
 def by_strategy(cells: list[dict]) -> list[str]:
@@ -647,7 +776,7 @@ def home_turf(cells: list[dict]) -> list[str]:
     return out
 
 
-def caveats(run: dict, cells: list[dict]) -> list[str]:
+def caveats(run: dict, cells: list[dict], *, cost_section: bool = False) -> list[str]:
     fps = sorted({(c["symbol"], c["cadence"], c["fingerprint"]) for c in cells})
     env = json.loads(run["environment"]) if run["environment"] else {}
     return [
@@ -682,9 +811,13 @@ def caveats(run: dict, cells: list[dict]) -> list[str]:
         "sample cannot distinguish it from noise once the search that produced it is "
         "priced in. That is a weaker claim, and it is the only one the arithmetic supports.",
         "",
-        "**Costs are modelled, not realised.** Retail rates on liquid instruments, with no "
-        "market impact, no partial fills and no borrow that ever goes special. Real "
-        "execution is worse, so this errs toward flattering.",
+        "**Costs are modelled, not realised.** Liquid-instrument rates, with no market "
+        "impact, no partial fills and no borrow that ever goes special. Real execution "
+        "is worse, so this errs toward flattering."
+        + (" `What it costs to actually trade it` measures by how much: the presets "
+           "used elsewhere in this document are the optimistic case, deliberately, and "
+           "the pessimistic case is a section of its own rather than a disclaimer."
+           if cost_section else ""),
         "",
         "## Reproducing it",
         "",
@@ -700,6 +833,13 @@ def caveats(run: dict, cells: list[dict]) -> list[str]:
         f"- Per-cell seeds derive from the study seed and the cell's identity, so a "
         f"single cell run alone reproduces its number exactly.",
         "",
+        "`corpus/study.db` may hold more than one run against the same seed. `main` is "
+        "the study reported above; `retail` and `preset-now` are the cost comparison -- "
+        "the retail rates, and the presets replayed against the same pinned cache so "
+        "the pair differs only in cost. Because cell seeds derive from the study seed "
+        "and the cell's identity rather than the run id, the two are directly "
+        "comparable.",
+        "",
         f"Data fingerprints (SHA-256 over closes and timestamps, first 16 hex) for all "
         f"{len(fps)} series are in `results.csv`. Free feeds revise history; if your "
         f"fingerprints differ, your data differs, and the numbers should be expected to.",
@@ -712,7 +852,7 @@ def caveats(run: dict, cells: list[dict]) -> list[str]:
 # --------------------------------------------------------------------------------------
 
 
-def build(run: dict, cells: list[dict], findings: dict) -> str:
+def build(run: dict, cells: list[dict], findings: dict, db: Path | None = None) -> str:
     when = datetime.now(timezone.utc).date().isoformat()
     head = [
         "# The published canon, prosecuted",
@@ -729,11 +869,16 @@ def build(run: dict, cells: list[dict], findings: dict) -> str:
         "the search behind them was.",
         "",
     ]
+    # Built first: the two sections that cross-reference it must not point at a
+    # heading that is absent, and it is absent whenever the comparison runs are.
+    cost = cost_effect(db) if db is not None else []
+    has_cost = bool(cost)
     parts = [
-        head, headline(cells, findings), by_label(cells), by_test(cells, findings),
-        by_family(cells), direction_effect(cells), search_premium(cells),
-        window_effect(cells), cadence_effect(cells), asset_class_split(cells),
-        home_turf(cells), by_strategy(cells), caveats(run, cells),
+        head, headline(cells, findings, cost_section=has_cost), by_label(cells),
+        by_test(cells, findings), by_family(cells), direction_effect(cells),
+        search_premium(cells), window_effect(cells), cadence_effect(cells),
+        asset_class_split(cells), home_turf(cells), cost,
+        by_strategy(cells), caveats(run, cells, cost_section=has_cost),
     ]
     return "\n".join(line for part in parts for line in part).rstrip() + "\n"
 
@@ -763,7 +908,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     run, cells, findings = load(args.db, args.run_id)
-    args.out.write_text(build(run, cells, findings), encoding="utf-8")
+    args.out.write_text(build(run, cells, findings, db=args.db), encoding="utf-8")
     write_csv(cells, args.csv)
 
     print(f"{len(cells):,} cells -> {args.out}")

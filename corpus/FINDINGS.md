@@ -1,6 +1,6 @@
 # The published canon, prosecuted
 
-*Generated 2026-07-29 from `corpus/study.db`, run `main`.*
+*Generated 2026-08-09 from `corpus/study.db`, run `main`.*
 
 Eighteen of the best-known published trading rules, each at the parameters its own source named, run against every instrument in a fixed universe and attacked with the same six tests. No optimisation, no parameter selection, no choosing the window afterwards.
 
@@ -12,7 +12,7 @@ The question is not whether these rules can be made to look good -- anything can
 
 - **Median score 3.8 / 100.** Quartiles 0.4 and 17.1; the best cell scored 95.0 and the worst 0.1.
 - **8% reached PLAUSIBLE or better** (77 of 1,016). 80% came back NO EDGE FOUND -- indistinguishable from having tested noise.
-- **51% could not clear their own trading costs** at retail rates, before any question of overfitting arises.
+- **51% could not clear their own trading costs** at the modelled rates, before any question of overfitting arises. At rates a retail account actually pays it is very nearly all of them -- see `What it costs to actually trade it`.
 - **No cell failed the causality gate.** Expected, and worth stating plainly: these are clean-room implementations written against a truncation test. The lookahead rate in *published implementations* is a different study, and this one does not measure it.
 
 **Read that median with `Home turf` below, not on its own.** It pools every rule over every instrument, including rules run in markets their sources never claimed. Scored where their own authors tested them, the equity-index rules median **56.9**. The futures systems, given futures, do not recover the same way -- but the contracts they were actually developed on are the ones whose free data could not be trusted, so that comparison is narrower than it looks. Both are in `Home turf`. The pooled figure is the right answer to "what happens if you take the canon and point it at whatever you can download", which is what most people do -- and the wrong answer to "does this rule work".
@@ -139,6 +139,41 @@ One further reason to read this narrowly: most of what does well on futures is o
 
 The rules whose sources name no market at all — `bollinger-breakout`, `bollinger-reversion`, `dual-ma`, `macd`, `triple-ma` — sit at a median of 3.6. There is nowhere to move them to. A rule that never said where it worked cannot be defended on the grounds that it was being tested in the wrong place.
 
+## What it costs to actually trade it
+
+Every score above is computed at one of three cost presets. Those are defensible for a desk with per-share commissions and are optimistic for the person placing the orders. `Costs are modelled, not realised` below has always said so. This section says how much it is worth.
+
+The whole study was re-run at a retail cost, with a control at the original preset on the same bytes, so the comparison isolates one variable:
+
+| Class | Preset | Retail | Basis for the retail figure |
+|---|---:|---:|---|
+| equity | 0.85 bp | 25.5 bp | An all-in retail ETF ticket at modest size. Deliberately conservative: a broker charging a per-*order* minimum rather than a per-share rate costs several times this on a small ticket, and that is the common retail case |
+| crypto | 6.5 bp | 60.5 bp | Coinbase's published `Intro 1` tier, 60 bp maker below $1,000 of 30-day volume. Confirmed against a live account's fee tier |
+| futures | 1.2 bp | 5.0 bp | Raised least on purpose. A round turn is a few dollars against six-figure notional, and inventing a cost the authors never faced is the error `FUTURES_LIQUID` exists to avoid |
+
+**The control matters more than the re-run.** The cache expires a daily bar after one bar interval, so re-running later refetches every series and each cell comes back with a different fingerprint. That comparison would measure cost *and* a window shift, and `Choosing the window` above is the reason not to accept it. So the presets were run a second time against the pinned cache. **1,009 of the 1,016 cells match on fingerprint, seed and bar count**, and differ only in `cost_per_turnover`; the rest are excluded.
+
+- Median score **3.8 → 0.7** across 1,009 cells.
+- **Of the 74 cells at PLAUSIBLE or better, 17 survive repricing.** 77% destroyed; their median falls 78.1 → 35.2.
+- SURVIVED goes **28 → 4**. NO EDGE FOUND goes 809 → 916.
+
+| Cut | Cells | Preset | Retail |
+|---|---:|---:|---:|
+| equity | 360 | 11.5 | 0.5 |
+| futures | 126 | 6.5 | 1.0 |
+| crypto | 523 | 1.7 | 0.7 |
+| daily | 666 | 10.7 | 0.8 |
+| daily-matched | 180 | 3.8 | 0.6 |
+| hourly | 163 | 0.6 | 0.4 |
+
+Hourly barely moves because it was already dead at preset cost. Daily is where the damage lands, and daily is where every survivor in this study lives.
+
+**What decides survival is turnover, not the rule.** Sorting the survivors by family and market makes the mechanism plain: the trend rules that live through it are on the market that took the *largest* cost increase, and the reversion rules that live through it are on the one that took the *smallest*. A rule earns some amount of gross return per unit of capital it churns, and whether it survives is that number against the cost of churning. A fast rule can only live where trading is nearly free.
+
+**Some cells score higher at retail cost, and that is an artifact rather than a result.** Raising cost degrades the best cell in a grid more than the published one, which shrinks the search premium and lightens the overfitting penalty. Annualised Sharpe still falls. They are not strategies that benefit from fees.
+
+**This qualifies the headline rather than replacing it.** The study measures whether an edge can be told apart from noise once the search behind it is priced in, and that is unchanged. What this adds is that for most of the canon the distinction stops mattering, because the edge is smaller than the cost of collecting it.
+
 ## By strategy
 
 Every rule at the parameters its own source published, across every instrument and cadence it was run on.
@@ -176,7 +211,7 @@ Every rule at the parameters its own source published, across every instrument a
 
 **A low score is not proof a rule does not work.** It is a statement that this sample cannot distinguish it from noise once the search that produced it is priced in. That is a weaker claim, and it is the only one the arithmetic supports.
 
-**Costs are modelled, not realised.** Retail rates on liquid instruments, with no market impact, no partial fills and no borrow that ever goes special. Real execution is worse, so this errs toward flattering.
+**Costs are modelled, not realised.** Liquid-instrument rates, with no market impact, no partial fills and no borrow that ever goes special. Real execution is worse, so this errs toward flattering. `What it costs to actually trade it` measures by how much: the presets used elsewhere in this document are the optimistic case, deliberately, and the pessimistic case is a section of its own rather than a disclaimer.
 
 ## Reproducing it
 
@@ -189,5 +224,7 @@ python -m corpus.aggregate
 - Python 3.12.7, numpy 2.5.1, scipy 1.18.0
 - 100 permutations per cell, study seed `20260727`
 - Per-cell seeds derive from the study seed and the cell's identity, so a single cell run alone reproduces its number exactly.
+
+`corpus/study.db` may hold more than one run against the same seed. `main` is the study reported above; `retail` and `preset-now` are the cost comparison -- the retail rates, and the presets replayed against the same pinned cache so the pair differs only in cost. Because cell seeds derive from the study seed and the cell's identity rather than the run id, the two are directly comparable.
 
 Data fingerprints (SHA-256 over closes and timestamps, first 16 hex) for all 57 series are in `results.csv`. Free feeds revise history; if your fingerprints differ, your data differs, and the numbers should be expected to.

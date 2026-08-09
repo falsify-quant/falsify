@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### The cost a verdict survives
+
+- **`--cost-cliff`, and `falsify_quant.cost_cliff()`.** Re-prosecutes the whole grid
+  across a ladder of trading costs and reports the highest one at which the verdict still
+  holds: *survives up to 9.4 bps per turnover; this spec charges 0.85*. The existing cost
+  check prices the single rate you passed it; this prices the verdict itself, deflation
+  and overfitting included. It scans rather than bisects, because the score is **not**
+  monotonic in cost — raising cost degrades a grid's best cell more than its shipped one,
+  which shrinks the search premium and lightens the overfitting penalty. Non-monotonicity
+  is reported instead of smoothed, every rung shares one seed so the ladder varies cost
+  alone, and a rung that cannot be computed fails closed.
+
+### Fixed
+
+- **A strategy that cost nothing to trade scored worst on the cost check.** `_squash`
+  maps a ratio to 0-1 as `x / (x + midpoint)`, which is `inf / inf` = **nan** at an
+  infinite cost margin; `Finding` fails closed on a non-finite score, so the one input
+  that should have scored 1.00 scored 0.00 and dragged the weighted geometric mean down
+  with it. Latent for as long as every preset charged something, and reached immediately
+  by anything that sweeps cost toward zero — which is how it was found. The regression
+  test asserts finiteness separately from ordering, because `sorted()` cannot catch a
+  nan: every comparison against it is False, so it sits wherever it was put and an
+  ordering assertion passes over a garbage value.
+
 ## 0.1.3
 
 Bug fixes and onboarding. Nothing here changes what a verdict means; several things

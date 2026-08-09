@@ -393,6 +393,40 @@ P&L divided by total turnover.
 > Dead on costs. The edge is 4.1 bps per unit of turnover and trading costs 5.0 bps. You
 > are paying 1.2x your edge to collect it.
 
+### How much execution can it afford — `--cost-cliff`
+
+That check prices one cost. `--cost-cliff` asks the question a reader actually has, which
+is how much cost the *verdict* survives — not just the arithmetic breakeven, but the whole
+prosecution, deflation and overfitting included.
+
+```bash
+falsify-quant mystrategy.py --symbol SPY --market equity --cost-cliff
+```
+
+```
+ cost (bps)   score  verdict
+       0.85    93.0  SURVIVED <-- charged here
+       5.00    82.6  SURVIVED
+      10.00    58.0  UNPROVEN
+      25.00     1.7  NO EDGE FOUND
+
+survives up to 9.4 bps per turnover; this spec charges 0.85 (11.0x headroom)
+```
+
+The sentence at the bottom is the point. "SURVIVED" is a claim you have to take on trust;
+"survives up to 9.4 bps and you pay 25" settles the question for the person reading it.
+
+Two things it refuses to assume. **The score is not monotonic in cost** — raising cost
+degrades the best cell in a grid more than the shipped one, which shrinks the search
+premium and *lightens* the overfitting penalty, so a cell can score higher when trading
+gets dearer. A bisection would silently land on one side of that fold, so the coarse pass
+is a scan and the bisection only runs inside the bracket it finds. **The prosecution is
+stochastic**, so every rung uses the same seed and the ladder compares cost and nothing
+else.
+
+If it reports `does not reach 60 even at zero cost`, cost is not what is wrong with the
+strategy and cheaper execution will not fix it.
+
 ## 3. Deflation — charging the Sharpe for the size of the search
 
 > Sharpe 0.83 is worse than the search alone explains. Trying 36 variants is expected to

@@ -66,9 +66,19 @@ class Finding:
 
 
 def _squash(x: float, midpoint: float) -> float:
-    """Map [0, inf) to [0, 1) with 0.5 at `midpoint`. Used to turn ratios into scores."""
+    """Map [0, inf] to [0, 1] with 0.5 at `midpoint`. Used to turn ratios into scores.
+
+    The infinite case is the limit, 1.0, and it has to be written down: `x / (x + m)`
+    evaluates to `inf / inf` = **nan** there, and `Finding` fails closed on a
+    non-finite score. So the one input that should score perfectly -- a cost margin
+    of infinity, meaning trading is free -- scored zero instead, and dragged the
+    whole verdict down with it. Latent while every preset charged something, and
+    reached immediately by anything that sweeps cost toward zero.
+    """
     if x <= 0:
         return 0.0
+    if not math.isfinite(x):
+        return 1.0
     return float(x / (x + midpoint))
 
 

@@ -59,6 +59,7 @@ from .prosecute import (
     check_permutation,
     check_regime,
 )
+from .cost import CostCliff, Rung, cost_cliff
 from .report import write_report
 from .score import Verdict, score_findings
 from .spec import PRESETS, Bars, MarketSpec
@@ -95,6 +96,9 @@ __all__ = [
     "Verdict",
     "Finding",
     "sweep",
+    "cost_cliff",
+    "CostCliff",
+    "Rung",
 ]
 
 
