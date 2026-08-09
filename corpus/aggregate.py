@@ -852,6 +852,108 @@ def caveats(run: dict, cells: list[dict], *, cost_section: bool = False) -> list
 # --------------------------------------------------------------------------------------
 
 
+def alpha_search() -> list[str]:
+    """What happened when the author tried to build something that survives.
+
+    Static prose, and flagged as such in its own opening line. Every other section
+    in this document is computed from `study.db`; this one narrates eight studies
+    whose results live outside it, so it cannot be recomputed here and must not
+    pretend to be. It lives in the generator rather than in the file because
+    `build()` rewrites `FINDINGS.md` wholesale and anything hand-added to the
+    markdown is deleted the next time anyone runs `aggregate`.
+
+    It belongs in this document for one reason: the corpus prosecutes other
+    people's rules, and the obvious objection is that the author would not apply
+    the same standard to his own. This is the record of doing so, and it is worse
+    than the corpus.
+    """
+    return [
+        "## What happened when I tried to build one that works",
+        "",
+        "*This section is narrative, not generated. The eight studies below are not in "
+        "`study.db` and the figures are transcribed from their runners, each of which "
+        "carries a pre-registration written before the run. Everything else in this "
+        "document is computed.*",
+        "",
+        "A study that only prosecutes other people's rules invites one obvious reply: "
+        "that the author would not hold his own ideas to it. So here is what happened "
+        "when I did. Seven attempts after this one, each pre-registered with its "
+        "predictions written down first, all on liquid ETFs at a retail cost of 25.5 bps "
+        "per turnover.",
+        "",
+        "| # | What I tried | Result |",
+        "|---|---|---|",
+        "| 1 | Legs from the canon that clear cost, selected in sample | portfolio Sharpe **+0.467** |",
+        "| 2 | The same legs, walk-forward, selection seeing only the past | **+0.013** |",
+        "| 3 | Inverse-vol allocation, no timing at all | beats its benchmark, loses to SPY by **1.26%/yr** at matched vol |",
+        "| 4 | Cross-sectional momentum, 9 cross-asset ETFs | **+0.88 sd** from a random-rotation null |",
+        "| 5 | Cross-sectional momentum, 9 sector SPDRs, 27.6 yr | loses to equal-weight by **1.58%/yr** |",
+        "| 6 | Dollar-neutral long/short, market removed | gross Sharpe **+0.081**, t = **+0.42** |",
+        "| 7 | Yield curve, vol term structure, credit as overlays | none beats a 200-day moving average |",
+        "",
+        "Four of those had a positive in-sample number. None survived. Every one of them "
+        "was beaten by holding the index at matched risk.",
+        "",
+        "### Three findings that generalise",
+        "",
+        "**The in-sample premium was almost the whole result.** Selecting the legs whose "
+        "edge per turnover cleared 25.5 bps gave a portfolio Sharpe of +0.467. Re-running "
+        "so the selection could only ever see the past gave **+0.013** across 17.3 years "
+        "and 18 annual rebalances, against SPY's +0.929 over the same window. The "
+        "criterion was not worthless -- it was worth +1.608 Sharpe over taking every leg "
+        "-- but it carried the book from catastrophic to flat, and flat lost to the index "
+        "by 15.7 points of CAGR.",
+        "",
+        "**Effective breadth is bounded by correlation, not by instrument count.** "
+        "`n / (1 + (n-1)rho)` asymptotes at `1/rho`. Nine sector SPDRs correlate 0.599, "
+        "giving effective breadth of **1.6 of 9** -- and five hundred sectors would give "
+        "1.67. Grinold's `IR = IC x sqrt(BR)` then caps what any ranking signal can "
+        "deliver, whatever its quality. Adding names to a universe that moves together "
+        "buys nothing, which is worth knowing before building the pipeline to fetch them.",
+        "",
+        "**Cost was the second problem, not the first.** The obvious reading of these "
+        "failures is that retail cost eats a real edge. It does not survive the "
+        "decomposition. The walk-forward book averaged 35% invested and earned +2.51%/yr "
+        "*gross*; holding 35% of the same nine assets with no rules and no trading earned "
+        "**+3.91%/yr**. The timing destroyed value before a cent of cost. Strip the market "
+        "out of the sector book entirely and gross alpha is +0.081 Sharpe over 27.6 years, "
+        "**0.42 standard errors from zero** -- there was no alpha for cost to eat. The same "
+        "signal grosses +0.596 long-only, so essentially all of that was market exposure "
+        "wearing a signal's clothing.",
+        "",
+        "### The bit that should worry a reader most",
+        "",
+        "Across those eight studies I found **six** verdict lines in my own harness that "
+        "printed a conclusion the numbers beside them did not support. A `> 0` test firing "
+        "on a gross Sharpe 0.42 standard errors from zero and announcing that the signal "
+        "existed. A hardcoded band reporting *clears retail spreads* for a symbol whose own "
+        "row read -48%. A conditional prediction marked CONFIRMED when its premise was "
+        "false. A correlation of -0.796 captioned *unrelated*. An effective breadth of "
+        "**139.6 of 9** -- more independent bets than assets, which is arithmetically "
+        "impossible and was printed anyway.",
+        "",
+        "None crashed. None would have been caught by a test. One would have produced a "
+        "wrong headline rather than an overstated one. `falsify` prosecutes strategies, and "
+        "nothing prosecutes the harness that calls it -- which is where, in this project, "
+        "the author was wrong most often.",
+        "",
+        "### What this does and does not claim",
+        "",
+        "It does not claim markets are efficient, or that nothing works. Eight studies on "
+        "liquid ETFs at retail cost is a narrow slice, and every one of them reads the same "
+        "input: prices, and in the eighth, the prices of *other* instruments. Nothing here "
+        "touches fundamentals, positioning, flow, order books or text, and the eighth study "
+        "makes no claim about non-price inputs generally -- it tested three specific ones.",
+        "",
+        "What it does establish is narrower and more useful: **functions of past daily "
+        "closes, on small liquid universes, at a cost anyone actually pays, are exhausted.** "
+        "Eighteen published rules, plus ranking, plus inverse-vol, plus neutralisation, plus "
+        "three macro overlays -- and the thing that beat all of them, on every window, was "
+        "holding the index at matched risk.",
+        "",
+    ]
+
+
 def build(run: dict, cells: list[dict], findings: dict, db: Path | None = None) -> str:
     when = datetime.now(timezone.utc).date().isoformat()
     head = [
@@ -878,7 +980,8 @@ def build(run: dict, cells: list[dict], findings: dict, db: Path | None = None) 
         by_test(cells, findings), by_family(cells), direction_effect(cells),
         search_premium(cells), window_effect(cells), cadence_effect(cells),
         asset_class_split(cells), home_turf(cells), cost,
-        by_strategy(cells), caveats(run, cells, cost_section=has_cost),
+        by_strategy(cells), alpha_search(),
+        caveats(run, cells, cost_section=has_cost),
     ]
     return "\n".join(line for part in parts for line in part).rstrip() + "\n"
 
