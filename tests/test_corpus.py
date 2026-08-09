@@ -146,6 +146,78 @@ def test_cache_entry_with_unparseable_provenance_is_treated_as_stale(tmp_path):
 
 
 # --------------------------------------------------------------------------------------
+# `bars` was accepted and then ignored on a cache hit
+# --------------------------------------------------------------------------------------
+
+
+def _entry_fetched_with(tmp_path, *, requested, got, symbol="SPY"):
+    """A fresh entry holding `got` bars, recorded as having asked for `requested`.
+
+    `requested=None` writes a legacy sidecar from before request sizes were kept.
+    """
+    e = cache.Entry(symbol, "equity", "1d", tmp_path / f"equity_{symbol}_1d.npz")
+    np.savez(e.path, close=np.ones(got), ts=np.arange(got, dtype=float),
+             symbol=np.array(symbol))
+    meta = {"fetched_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "bars": got}
+    if requested is not None:
+        meta["requested_bars"] = requested
+    e.path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+    return e
+
+
+def test_cached_entry_refuses_a_larger_request_than_it_was_fetched_with(tmp_path):
+    """The SPY regression, exactly as it happened on 2026-08-08.
+
+    SPY was cached at 6,000 bars by the corpus runs. A later study asked for 8,000,
+    got 6,000 without a word, and its common window slid from 1998-12-22 to
+    2002-10-02 -- cutting the dot-com bust to 62 bars in a run whose own header
+    said 27.6 years. Silence is the bug; a short series is not.
+    """
+    e = _entry_fetched_with(tmp_path, requested=6000, got=6000)
+    assert cache._too_short(e, 8000) is not None
+    assert cache._too_short(e, 6000) is None
+    assert cache._too_short(e, 5000) is None
+
+
+def test_a_genuinely_short_series_is_not_an_error(tmp_path):
+    """An asset with less history than requested is a fact, not a fault.
+
+    SOL-USD cannot produce 6,000 daily bars however politely it is asked. Firing on
+    that would make the check noise, and a check people learn to ignore is worse
+    than no check.
+    """
+    e = _entry_fetched_with(tmp_path, requested=6000, got=1800, symbol="SOL-USD")
+    assert cache._too_short(e, 6000) is None
+
+
+def test_legacy_entry_warns_rather_than_raising(tmp_path):
+    """Without `requested_bars` the two cases cannot be told apart, so it warns."""
+    e = _entry_fetched_with(tmp_path, requested=None, got=6000)
+    msg = cache._too_short(e, 8000)
+    assert msg is not None and "indistinguishable" in msg
+    assert cache._too_short(e, 6000) is None
+
+
+def test_get_raises_on_the_truncating_hit(tmp_path, monkeypatch):
+    monkeypatch.setattr(cache, "CACHE_DIR", tmp_path)
+    _entry_fetched_with(tmp_path, requested=6000, got=6000)
+    with pytest.raises(cache.CachedSeriesTooShort) as exc:
+        cache.get("SPY", "equity", interval="1d", bars=8000)
+    # The message has to name the fingerprint consequence: refresh=True is the
+    # obvious escape and it silently invalidates every published result pinned to
+    # the old series.
+    assert "refresh=True" in str(exc.value)
+    assert "fingerprint" in str(exc.value)
+
+
+def test_get_serves_a_request_it_can_satisfy(tmp_path, monkeypatch):
+    monkeypatch.setattr(cache, "CACHE_DIR", tmp_path)
+    _entry_fetched_with(tmp_path, requested=6000, got=6000)
+    assert len(cache.get("SPY", "equity", interval="1d", bars=6000)) == 6000
+
+
+# --------------------------------------------------------------------------------------
 # The matched window
 # --------------------------------------------------------------------------------------
 

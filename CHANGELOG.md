@@ -25,6 +25,23 @@
   test asserts finiteness separately from ordering, because `sorted()` cannot catch a
   nan: every comparison against it is False, so it sits wherever it was put and an
   ordering assertion passes over a garbage value.
+- **`corpus.cache.get` accepted a `bars` argument and then ignored it on a cache hit.**
+  Asking for more history than a previous caller asked for silently returned the previous
+  caller's window, and because entries expire after one bar interval, the same code
+  returned a different window depending on how recently anything else had touched the
+  symbol. It cost one study four years of history and reduced the dot-com bust to 62 bars
+  under a run that reported 27.6 years in its own header. `get` now raises
+  `CachedSeriesTooShort` rather than refetching: this module exists to freeze the input,
+  and `corpus/study.db` and `FINDINGS.md` pin series by fingerprint, so quietly replacing
+  one to satisfy a larger request would alter the input of a published study. Entries
+  record `requested_bars` so a series capped by an earlier request can be told from one
+  whose asset simply has no more history — the latter is a fact, not a fault, and does not
+  fire. Entries predating the field warn instead, because from them the two are
+  indistinguishable.
+
+  This is the study harness, not the installed package: `corpus/` is pruned from the
+  distribution, so nothing about `pip install falsify-quant` changes. It matters to anyone
+  reproducing the corpus from a clone, which `FINDINGS.md` invites.
 
 ## 0.1.3
 

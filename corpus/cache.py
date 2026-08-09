@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -109,6 +110,52 @@ def _is_stale(e: Entry, interval: str) -> bool:
     return age >= _INTERVAL_S.get(interval, 86400)
 
 
+class CachedSeriesTooShort(ValueError):
+    """A cached entry cannot answer a request for more bars than it was fetched with."""
+
+
+def _too_short(e: Entry, bars: int) -> str | None:
+    """Complain if the cached entry was capped by a SMALLER earlier request.
+
+    `bars` was accepted and then ignored on every cache hit, so asking for more
+    history than a previous caller asked for silently returned the previous
+    caller's window. It cost a study four years and reduced the dot-com bust to
+    62 bars, under a run that reported 27.6 years in its own header
+    (2026-08-08). Worse, `_is_stale` refetches after one interval, so the same
+    code returned a different window depending on how recently anything else had
+    touched the symbol. A wrong date range is the one error this project has
+    already documented at length and it does not announce itself.
+
+    The distinction that matters is why the series is short. A series capped by
+    an earlier `bars` argument can be improved by refetching; one that is short
+    because the asset has no more history cannot, and must not be treated as a
+    fault. Only the first is knowable, and only once `requested_bars` is on
+    record -- hence the split below.
+    """
+    side = e.path.with_suffix(".json")
+    if not side.exists():
+        return None
+    try:
+        meta = json.loads(side.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+    req, have = meta.get("requested_bars"), meta.get("bars")
+    if req is not None and bars > req:
+        return (
+            f"cached with bars={req} but bars={bars} was requested, so this entry "
+            f"holds at most {have} bars and cannot answer the larger request"
+        )
+    if req is None and have is not None and bars > have:
+        return (
+            f"cached before request sizes were recorded, holding {have} bars "
+            f"against a request for {bars}. It may have been capped by a smaller "
+            f"earlier request, or {e.symbol} may simply not have that much "
+            f"history -- from this entry alone the two are indistinguishable"
+        )
+    return None
+
+
 def get(
     symbol: str,
     asset_class: str,
@@ -117,9 +164,29 @@ def get(
     bars: int = 6000,
     refresh: bool = False,
 ) -> Bars:
-    """Return a cached series, downloading it once if it is not there yet."""
+    """Return a cached series, downloading it once if it is not there yet.
+
+    Raises `CachedSeriesTooShort` when the cached entry was fetched under a
+    smaller `bars` and therefore cannot serve this one. Refetching automatically
+    would be the wrong repair: this module exists to freeze the input, and
+    `corpus/study.db` and `FINDINGS.md` pin series by fingerprint, so silently
+    replacing one to satisfy a larger request would alter the input of a
+    published study. The caller is told instead, and decides.
+    """
     e = _entry(symbol, asset_class, interval)
     if e.exists and not refresh and not _is_stale(e, interval):
+        complaint = _too_short(e, bars)
+        if complaint is not None and "indistinguishable" in complaint:
+            warnings.warn(f"{symbol} {interval}: {complaint}", RuntimeWarning,
+                          stacklevel=2)
+        elif complaint is not None:
+            raise CachedSeriesTooShort(
+                f"{symbol} {interval}: {complaint}. Pass refresh=True to refetch "
+                f"-- but note that changes this series' fingerprint, and any "
+                f"published result pinned to the old one no longer describes the "
+                f"data in the cache. To read more history without touching the "
+                f"cache, call falsify_quant.data.load_equity/load_crypto directly."
+            )
         with np.load(e.path) as z:
             return _to_bars(z, symbol)
 
@@ -139,6 +206,10 @@ def get(
         "interval": interval,
         "fingerprint": fingerprint(got),
         "bars": len(got),
+        # What was ASKED for, next to what arrived. Without both, a short series
+        # cannot be told apart from a series capped by a small request, which is
+        # the ambiguity that let a silently truncated window through.
+        "requested_bars": bars,
         "fetched_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "first_ts": float(got.ts[0]) if got.ts is not None else None,
         "last_ts": float(got.ts[-1]) if got.ts is not None else None,
